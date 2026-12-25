@@ -883,7 +883,8 @@ create_lists <- function (object, newdata) {
         ((family$family == "binomial" && family$link == "logit") ||
              (family$family == "poisson" && family$link == "log"))
     known_families <- c("binomial", "poisson")
-    user_defined <- !family$family %in% known_families
+    user_defined <- !family$family %in% known_families ||
+        !is.null(x = family$log_dens) || !is.null(x = family$score_eta_fun)
     numer_deriv <- if (object$control$numeric_deriv == "fd") fd else cd
     numer_deriv_vec <- if (object$control$numeric_deriv == "fd") fd_vec else cd_vec
     nRE <- if (!is.null(Z_zi)) ncol(Z) + ncol(Z_zi) else ncol(Z)

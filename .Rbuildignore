@@ -15,3 +15,5 @@
 ^vignettes/Ordinal_Mixed_Models.Rmd$
 ^vignettes/ZeroInflated_and_TwoPart_Models.Rmd$
 
+
+^benchmark$

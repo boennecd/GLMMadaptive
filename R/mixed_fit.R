@@ -42,7 +42,8 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
         ((family$family == "binomial" && family$link == "logit") ||
              (family$family == "poisson" && family$link == "log"))
     known_families <- c("binomial", "poisson")
-    user_defined <- !family$family %in% known_families
+    user_defined <- !family$family %in% known_families ||
+        !is.null(x = family$log_dens) || !is.null(x = family$score_eta_fun)
     numer_deriv <- if (control$numeric_deriv == "fd") fd else cd
     numer_deriv_vec <- if (control$numeric_deriv == "fd") fd_vec else cd_vec
     # dimensions
@@ -165,14 +166,10 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
             log_p_y <- log_integral(values = log_p_yb_b, w = wGH, trial = FALSE)
             p_by <- exp(log_p_yb_b - log_p_y)
             t_p_by <- t(p_by)
-            post_b <- apply(b, 2, function (b_k)
-                colSums(t_p_by * matrix(b_k, n_points, n) * wGH))
             post_b2 <- apply(b2, 2, function (b_k)
                 colSums(t_p_by * matrix(b_k, n_points, n) * wGH))
-            if (!is.null(weights)) {
-                post_b <- weights * post_b
-                post_b2 <- weights * post_b2
-            }
+            if (!is.null(x = weights))
+                post_b2 <- (weights / mean(x = weights)) * post_b2
             # calculate log-likelihood
             log_p_y <- if (is.null(weights)) log_p_y + log_dets else weights * (log_p_y + log_dets)
             lgLik[it] <- sum(log_p_y[is.finite(log_p_y)], na.rm = TRUE)
@@ -279,17 +276,15 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
         ns[names(lng)] <- lng
         parscale <- rep(c(control$parscale_betas, control$parscale_D,
                           control$parscale_phis, control$parscale_gammas), ns)
-       if (control$optimizer == "optimParallel") {
-            cl <- parallel::makeCluster(2)
-            parallel::setDefaultCluster(cl = cl)
-            parallel::clusterExport(cl = cl, envir = environment(), 
-                                    varlist = list("chol_transf", "deriv_D", "jacobian2",
-                                                   "dmvt", "dmvnorm"))
+        cl <- NULL
+        if (control$optimizer == "optimParallel") {
+            cl <- parallel::makeCluster(spec = 2L)
+            on.exit(expr = parallel::stopCluster(cl = cl), add = TRUE)
         }
         for (it in seq_len(control$iter_qN_outer)) {
             GH <- get_grid(stage = "optimize")
             opt <- optFun(tht, logLik_mixed, score_mixed, parscale = parscale,
-                          control = control, id = id, y = y, N = N, X = X, Z = Z, 
+                          control = control, cluster = cl, id = id, y = y, N = N, X = X, Z = Z,
                           offset = offset, X_zi = X_zi, Z_zi = Z_zi, offset_zi = offset_zi, 
                           GH = GH, canonical = canonical, user_defined = user_defined, 
                           Xty = Xty, Xty_weights = Xty_weights, log_dens = log_dens, 
@@ -319,9 +314,6 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
             }
             control$iter_qN <- control$iter_qN + control$iter_qN_incr
             if (control$verbose) cat("\n")
-        }
-        if (control$optimizer == "optimParallel") {
-            parallel::stopCluster(cl)
         }
     }
     list_thetas <- list(betas = betas, D = if (diag_D) log(diag(D)) else chol_transf(D))
@@ -364,7 +356,7 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
          converged = converged)
 }
 
-optFun <- function (start, objective, gradient, parscale, control, ...) {
+optFun <- function (start, objective, gradient, parscale, control, cluster, ...) {
     # An invalid starting grid cannot be rescued by line search. Check
     # individual group integrals before allowing non-finite trial values.
     if (control$quadrature == "GK")
@@ -374,10 +366,10 @@ optFun <- function (start, objective, gradient, parscale, control, ...) {
               control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
                              reltol = control$tol3, parscale = parscale), ...)
     } else if (control$optimizer == "optimParallel") {
-        optimParallel::optimParallel(start, objective, gradient, method = control$optim_method,
-                                     control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
-                                                    reltol = control$tol3, parscale = parscale), ...)
-        
+        optimParallel::optimParallel(par = start, fn = objective, gr = gradient,
+            parallel = list(cl = cluster, forward = FALSE, loginfo = FALSE),
+            control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
+                           factr = control$tol3 / .Machine$double.eps, parscale = parscale), ...)
     } else {
         nlminb(start, objective, gradient, scale = 1 / parscale, 
                control = list(iter.max = control$iter_qN, trace = 10 * control$verbose,

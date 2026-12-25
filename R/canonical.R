@@ -19,6 +19,9 @@ canonical_fit <- function (y, X, Z, id, offset, family, initial, control, penalt
     order <- if (sparse) control$GK_level else control$nAGQ
     if (is.null(x = offset)) offset <- 0
     if (is.null(x = weights)) weights <- rep(x = 1, times = n)
+    if (logistic && (any(y < 0 | y != floor(x = y)) ||
+                     (NCOL(x = y) == 1L && any(y > 1))))
+        stop("Use binary outcomes or two columns of integer binomial counts.")
     trials <- if (NCOL(x = y) == 2L) rowSums(x = y) else rep(x = 1, times = length(x = y))
     if (is.matrix(x = y)) y <- y[, 1L]
     normalizer <- if (logistic) lchoose(n = trials, k = y) else -lgamma(x = y + 1)
@@ -125,11 +128,16 @@ canonical_fit <- function (y, X, Z, id, offset, family, initial, control, penalt
     gradient <- function (thetas, ...) cached(thetas = thetas)$score
     scales <- c(rep(x = control$parscale_betas, times = p),
                 rep(x = control$parscale_D, times = length(x = theta) - p))
+    cl <- NULL
+    if (!converged && control$optimizer == "optimParallel" && control$iter_qN_outer > 0) {
+        cl <- parallel::makeCluster(spec = 2L)
+        on.exit(expr = parallel::stopCluster(cl = cl), add = TRUE)
+    }
     if (!converged) for (it in seq_len(length.out = control$iter_qN_outer)) {
         at <- theta
         result <- evaluate(theta = theta, refresh = adaptive, em = FALSE, final = FALSE, trial = FALSE)
         opt <- optFun(start = theta, objective = objective, gradient = gradient,
-                      parscale = scales, control = control)
+                      parscale = scales, control = control, cluster = cl)
         theta <- opt$par
         if (any(abs(x = theta[index][-1L]) > control$max_coef_value))
             stop("Large coefficient during optimization. Rescale covariates.")

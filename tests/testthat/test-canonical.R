@@ -91,3 +91,45 @@ test_that(desc = "binomial counts, offsets and group weights agree with a direct
     expect_equal(object = unname(obj = fit$logLik_contributions),
                  expected = reference, tolerance = 1e-10)
 })
+
+test_that(desc = "a custom Poisson density and score override the canonical implementation", code = {
+    dat <- data.frame(id = rep(x = 1:8, each = 3), x = rep(x = -1:1, times = 8),
+                      y = c(1,2,4, 0,1,1, 0,0,1, 2,3,7, 1,2,2, 0,1,2, 2,3,9, 0,1,1))
+    custom <- poisson()
+    calls <- 0L
+    custom$log_dens <- function (y, eta, mu_fun, phis, eta_zi)
+        dpois(x = y, lambda = 2 * mu_fun(eta = eta), log = TRUE)
+    custom$score_eta_fun <- function (y, mu_y, phis, eta_zi) {
+        calls <<- calls + 1L
+        y - 2 * mu_y
+    }
+    fit <- mixed_model(fixed = y ~ x, random = ~1 | id, data = dat, family = custom,
+                       adaptive = FALSE, nAGQ = 21, tol3 = 1e-12)
+    expect_gt(object = calls, expected = 0)
+    # Doubling the rate is equivalent to an offset of log(2).
+    ref <- update(object = fit, family = poisson())
+    expect_equal(object = fixef(object = fit) + c(log(x = 2), 0),
+                 expected = fixef(object = ref), tolerance = 1e-5)
+    expect_equal(object = as.numeric(x = logLik(object = fit)),
+                 expected = as.numeric(x = logLik(object = ref)), tolerance = 1e-8)
+})
+
+test_that(desc = "a binomial proportion needs trial counts", code = {
+    dat <- data.frame(id = rep(x = 1:4, each = 2), y = rep(x = c(0.2, 0.8), times = 4))
+    expect_error(object = suppressWarnings(expr = mixed_model(
+        fixed = y ~ 1, random = ~1 | id, data = dat, family = binomial())),
+        regexp = "binary outcomes")
+})
+
+test_that(desc = "adaptive sparse-grid sandwich scores scale with group weights", code = {
+    dat <- data.frame(id = rep(x = 1:8, each = 3), x = rep(x = -1:1, times = 8),
+                      y = c(1,2,4, 0,1,1, 0,0,1, 2,3,7, 1,2,2, 0,1,2, 2,3,9, 0,1,1))
+    custom <- poisson()
+    custom$log_dens <- poisson_log_dens
+    custom$score_eta_fun <- function (y, mu_y, phis, eta_zi) y - mu_y
+    fit <- mixed_model(fixed = y ~ x, random = ~1 | id, data = dat, family = custom,
+                       iter_EM = 3, quadrature = "GK", tol3 = 1e-12)
+    doubled <- update(object = fit, weights = rep(x = 2, times = 8))
+    expect_equal(object = vcov(object = doubled, sandwich = TRUE),
+                 expected = vcov(object = fit, sandwich = TRUE), tolerance = 1e-4)
+})
