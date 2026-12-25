@@ -102,29 +102,45 @@ find_modes <- function (b, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_z
     list(post_modes = post_modes, post_hessians = post_hessians)
 }
 
-GHfun <- function (b, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_zi_lis, offset_zi_lis,
-                   betas, inv_D, phis, gammas, k, q,
-                   canonical, user_defined, Zty_lis, log_dens, mu_fun, var_fun, mu.eta_fun,
-                   score_eta_fun, score_phis_fun, score_eta_zi_fun) {
-    GH <- gauher(k)
-    aGH <- find_modes(b, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_zi_lis, 
-                      offset_zi_lis, betas, inv_D, phis, gammas,
-                      canonical, user_defined, Zty_lis, log_dens, mu_fun, var_fun, 
-                      mu.eta_fun, score_eta_fun, score_phis_fun, score_eta_zi_fun)
-    modes <- aGH$post_modes
-    chol_hessians <- lapply(aGH$post_hessian, chol)
-    b <- as.matrix(expand.grid(lapply(seq_len(q), function (k, u) u$x, u = GH)))
-    n <- nrow(modes)
-    b_new <- vector("list", n)
-    log_dets <- numeric(n)
-    for (i in seq_len(n)) {
-        b_new[[i]] <- t(sqrt(2) * solve(chol_hessians[[i]], t(b)) + modes[i, ])
-        log_dets[i] <- - determinant.matrix(chol_hessians[[i]], logarithm = TRUE)$modulus
+GH_grid <- function (order, q, adaptive) {
+    if (length(x = order) != 1L || !is.numeric(x = order) ||
+        !is.finite(x = order) || order < 1 || order != trunc(x = order))
+        stop("'nAGQ' must be a positive integer.")
+    rule <- quadLik::hermite_rule(order = order)
+    # Keep the original descending order. The likelihood includes the random
+    # effects density, so remove the standard normal density from each weight.
+    x <- rev(x = rule$x)
+    log_w <- log(x = rev(x = rule$w))
+    if (adaptive) log_w <- log_w - dnorm(x = x, log = TRUE)
+    axes <- rep(x = list(seq_len(length.out = order)), times = q)
+    index <- as.matrix(x = expand.grid(axes, KEEP.OUT.ATTRS = FALSE))
+    nodes <- matrix(data = x[index], ncol = q)
+    log_weights <- rowSums(x = matrix(data = log_w[index], ncol = q))
+    list(nodes = t(x = nodes), weights = exp(x = log_weights))
+}
+
+GHfun <- function (grid, post, D, Z_lis, Z_zi_lis) {
+    n <- length(x = Z_lis)
+    q <- ncol(x = D)
+    log_dets <- numeric(length = n)
+    if (!grid$adaptive) {
+        # The prior density is already part of the fixed rule.
+        nodes <- t(x = grid$nodes) %*% chol(x = D)
+        b_new <- rep(x = list(nodes), times = n)
+    } else {
+        modes <- post$post_modes
+        chol_hessians <- lapply(X = post$post_hessians, FUN = chol)
+        b_new <- vector("list", n)
+        for (i in seq_len(n)) {
+            b_new[[i]] <- t(solve(a = chol_hessians[[i]], b = grid$nodes) + modes[i, ])
+            log_dets[i] <- - determinant.matrix(chol_hessians[[i]], logarithm = TRUE)$modulus
+        }
     }
-    wGH <- as.matrix(expand.grid(lapply(seq_len(q), function (k, u) u$w, u = GH)))
-    wGH <- 2^(q/2) * apply(wGH, 1, prod) * exp(rowSums(b * b))
-    b2 <- lapply(b_new, function (b) if (q == 1) b * b else
-        t(apply(b, 1, function (x) x %o% x)))
+    b <- do.call(what = rbind, args = b_new)
+    # Flatten each node's outer product in column-major order.
+    cols <- seq_len(length.out = q)
+    b2 <- b[, rep(x = cols, times = q), drop = FALSE] *
+          b[, rep(x = cols, each = q), drop = FALSE]
     ind_Z <- seq_len(ncol(Z_lis[[1]]))
     Ztb <- do.call('rbind', mapply(function (z, b) z %*% t(b[, ind_Z, drop = FALSE]), 
                                    Z_lis, b_new, SIMPLIFY = FALSE))
@@ -132,9 +148,9 @@ GHfun <- function (b, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_zi_lis
         do.call('rbind', mapply(function (z, b) z %*% t(b[, -ind_Z, drop = FALSE]), 
                                 Z_zi_lis, b_new, SIMPLIFY = FALSE))  
     } 
-    list(b = do.call('rbind', b_new), b2 = do.call('rbind', b2), Ztb = Ztb, Z_zitb = Z_zitb,
-               wGH = wGH, log_dets = log_dets, post_modes = modes, 
-         post_vars = lapply(aGH$post_hessian, solve))
+    list(b = b, b2 = b2, Ztb = Ztb, Z_zitb = Z_zitb,
+         wGH = grid$weights, log_dets = log_dets, post_modes = post$post_modes,
+         post_vars = if (grid$adaptive) lapply(X = post$post_hessians, FUN = solve))
 }
 
 chol_transf <- function (x) {
@@ -301,43 +317,6 @@ unattr <- function (x) {
         dim(x) <- d
     }
     x
-}
-
-gauher <- function (n) {
-    m <- trunc((n + 1) / 2)
-    x <- w <- rep(-1, n)
-    for (i in seq_len(m)) {
-        z <- if (i == 1) {
-            sqrt(2 * n + 1) - 1.85575 * (2 * n + 1)^(-0.16667)
-        } else if (i == 2) {
-            z - 1.14 * n^0.426/z
-        } else if (i == 3) {
-            1.86 * z - 0.86 * x[1]
-        } else if (i == 4) {
-            1.91 * z - 0.91 * x[2]
-        } else {
-            2 * z - x[i - 2]
-        }
-        for (its in seq_len(10)) {
-            p1 <- 0.751125544464943
-            p2 <- 0
-            for (j in seq_len(n)) {
-                p3 <- p2
-                p2 <- p1
-                p1 <- z * sqrt(2 / j) * p2 - sqrt((j - 1) / j) * p3
-            }
-            pp <- sqrt(2 * n) * p2
-            z1 <- z
-            z <- z1 - p1/pp
-            if (abs(z - z1) <= 3e-14)
-                break
-        }
-        x[i] <- z
-        x[n + 1 - i] <- -z
-        w[i] <- 2 / (pp * pp)
-        w[n + 1 - i] <- w[i]
-    }
-    list(x = x, w = w)
 }
 
 nearPD <- function (M, eig.tol = 1e-06, conv.tol = 1e-07, posd.tol = 1e-08,

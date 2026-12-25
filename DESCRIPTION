@@ -7,11 +7,15 @@ Date: 2026-11-17
 Maintainer: Dimitris Rizopoulos <d.rizopoulos@erasmusmc.nl>
 BugReports: https://github.com/drizopoulos/GLMMadaptive/issues
 Description: Fits generalized linear mixed models for a single grouping factor under
-    maximum likelihood approximating the integrals over the random effects with an 
-    adaptive Gaussian quadrature rule; Jose C. Pinheiro and Douglas M. Bates (1995) 
+    maximum likelihood. Uses fixed or adaptive Gauss-Hermite quadrature or
+    Genz-Keister sparse grids to integrate over the random effects. See
+    Jose C. Pinheiro and Douglas M. Bates (1995)
     <doi:10.1080/10618600.1995.10474663>.  
-Imports: MASS, nlme, parallel, matrixStats
-Suggests: lattice, knitr, rmarkdown, pkgdown, multcomp, emmeans, estimability, effects, DHARMa, optimParallel
+Depends: R (>= 4.4.0)
+Imports: MASS, nlme, parallel, matrixStats, quadLik (>= 0.1.0), Rcpp
+LinkingTo: quadLik (>= 0.1.0), Rcpp, RcppArmadillo
+Suggests: lattice, knitr, rmarkdown, pkgdown, multcomp, emmeans, estimability, effects, DHARMa, optimParallel,
+    testthat (>= 3.0.0)
 Encoding: UTF-8
 LazyLoad: yes
 License: GPL (>= 3)

@@ -8,8 +8,22 @@ Description
 
 <strong>GLMMadaptive</strong> fits mixed effects models for grouped/clustered outcome 
 variables for which the integral over the random effects in the definition of the marginal
-likelihood cannot be solved analytically. The package approximates these integrals using 
-the adaptive Gauss-Hermite quadrature rule.
+likelihood cannot be solved analytically. The package uses quadLik for quadrature.
+By default, `mixed_model()` uses adaptive Gauss-Hermite quadrature.
+Supply these arguments to `mixed_model()` or include them in its `control` list.
+
+| Rule | Adaptive | Non-adaptive |
+| --- | --- | --- |
+| Gauss-Hermite | `quadrature = "GH", adaptive = TRUE` | `quadrature = "GH", adaptive = FALSE` |
+| Genz-Keister | `quadrature = "GK", adaptive = TRUE` | `quadrature = "GK", adaptive = FALSE` |
+
+Use `nAGQ` to set the Gauss-Hermite order per random effect.
+Use `GK_level` to set the sparse grid level from 1 to 16 (default 10).
+For example, to fit the same model with a fixed sparse grid, use
+`update(object = fit, quadrature = "GK", adaptive = FALSE, GK_level = 16)`.
+Check that the estimates are stable as you increase the order or level.
+Sparse grids can have negative weights. If a group integral is non-positive,
+try another level or use Gauss-Hermite quadrature.
 
 Multiple random effects terms can be included for the grouping factor (e.g., random 
 intercepts, random linear slopes, random quadratic slopes), but currently only a single

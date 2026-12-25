@@ -259,8 +259,14 @@ print.summary.MixMod <- function (x, digits = max(4, getOption("digits") - 4), .
         print(phis_table)
     }
     cat("\nIntegration:")
-    cat("\nmethod: adaptive Gauss-Hermite quadrature rule")
-    cat("\nquadrature points:", x$control$nAGQ)
+    sparse <- identical(x = x$control$quadrature, y = "GK")
+    fixed <- identical(x = x$control$adaptive, y = FALSE)
+    cat("\nmethod:", if (fixed) "non-adaptive" else "adaptive",
+        if (sparse) "Genz-Keister sparse grid" else "Gauss-Hermite quadrature rule")
+    if (sparse)
+        cat("\nsparse grid level:", x$control$GK_level)
+    else
+        cat("\nquadrature points:", x$control$nAGQ)
     cat("\n\nOptimization:")
     methd <- if (x$control$iter_EM == 0) "quasi-Newton" 
     else if (isTRUE(attr(x$converged, "during_EM"))) "EM" 

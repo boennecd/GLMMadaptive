@@ -11,10 +11,11 @@ logLik_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi,
     nRE <- ncol(D)
     ##
     b <- GH$b
-    Ztb <- GH$Ztb
-    Z_zitb <- GH$Z_zitb
+    fixed <- !is.null(x = GH$fixed_nodes)
+    pred <- if (fixed) fixed_predictors(nodes = GH$fixed_nodes, D = D, Z = Z, Z_zi = Z_zi) else GH
+    Ztb <- pred$Ztb
+    Z_zitb <- pred$Z_zitb
     wGH <- GH$wGH
-    log_wGH <- rep(log(wGH), each = length(unique(id)))
     #dets <- GH$dets
     log_dets <- GH$log_dets
     ##
@@ -28,9 +29,10 @@ logLik_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi,
         eta_zi <- eta_zi + offset_zi
     log_Lik <- log_dens(y, eta_y, mu_fun, phis, eta_zi)
     log_p_yb <- unname(rowsum(log_Lik, id, reorder = FALSE))
-    log_p_b <- matrix(dmvnorm(b, rep(0, nRE), D, TRUE),
-                      nrow(log_p_yb), ncol(log_p_yb), byrow = TRUE)
-    log_p_y <- rowLogSumExps(log_p_yb + log_p_b + log_wGH) + log_dets
+    log_p_b <- if (fixed) 0 else matrix(dmvnorm(b, rep(0, nRE), D, TRUE),
+                                       nrow(log_p_yb), ncol(log_p_yb), byrow = TRUE)
+    log_p_y <- log_integral(values = log_p_yb + log_p_b, w = wGH,
+                            trial = !i_contributions) + log_dets
     out <- if (i_contributions) {
         - if (is.null(weights)) log_p_y else weights * log_p_y
     } else {
@@ -55,10 +57,11 @@ score_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi, 
     ##
     b <- GH$b
     b2 <- GH$b2
-    Ztb <- GH$Ztb
-    Z_zitb <- GH$Z_zitb
+    fixed <- !is.null(x = GH$fixed_nodes)
+    pred <- if (fixed) fixed_predictors(nodes = GH$fixed_nodes, D = D, Z = Z, Z_zi = Z_zi) else GH
+    Ztb <- pred$Ztb
+    Z_zitb <- pred$Z_zitb
     wGH <- GH$wGH
-    log_wGH <- rep(log(wGH), each = length(unique(id)))
     ##
     eta_y <- as.vector(X %*% betas) + Ztb
     if (!is.null(offset))
@@ -70,22 +73,24 @@ score_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi, 
         eta_zi <- eta_zi + offset_zi
     log_Lik <- log_dens(y, eta_y, mu_fun, phis, eta_zi)
     log_p_yb <- unname(rowsum(log_Lik, id, reorder = FALSE))
-    log_p_b <- matrix(dmvnorm(b, rep(0, nRE), D, TRUE),
-                      nrow(log_p_yb), ncol(log_p_yb), byrow = TRUE)
+    log_p_b <- if (fixed) 0 else matrix(dmvnorm(b, rep(0, nRE), D, TRUE),
+                                       nrow(log_p_yb), ncol(log_p_yb), byrow = TRUE)
     log_p_yb_b <- log_p_yb + log_p_b
-    log_p_y <- rowLogSumExps(log_p_yb_b + log_wGH)
+    log_p_y <- log_integral(values = log_p_yb_b, w = wGH, trial = FALSE)
     p_by <- exp(log_p_yb_b - log_p_y)
     t_p_by <- t(p_by)
     n <- length(log_p_y)
     NN <- if (NCOL(y) == 2) nrow(y) else length(y)
-    post_b <- apply(b, 2, function (b_k) colSums(t_p_by * matrix(b_k, ncol(Ztb), n) * wGH))
-    post_b2 <- apply(b2, 2, function (b_k) colSums(t_p_by * matrix(b_k, ncol(Ztb), n) * wGH))
-    if (!is.null(weights)) {
-        post_b <- weights * post_b
-        post_b2 <- weights * post_b2
+    if (!fixed) {
+        post_b <- apply(b, 2, function (b_k) colSums(t_p_by * matrix(b_k, ncol(Ztb), n) * wGH))
+        post_b2 <- apply(b2, 2, function (b_k) colSums(t_p_by * matrix(b_k, ncol(Ztb), n) * wGH))
+        if (!is.null(weights)) {
+            post_b <- weights * post_b
+            post_b2 <- weights * post_b2
+        }
+        post_vb <- post_b2 - if (nRE > 1) t(apply(post_b, 1, function (x) x %o% x)) else
+            as.matrix(apply(post_b, 1, function (x) x %o% x))
     }
-    post_vb <- post_b2 - if (nRE > 1) t(apply(post_b, 1, function (x) x %o% x)) else
-        as.matrix(apply(post_b, 1, function (x) x %o% x))
     ###
     mu_y <- if (!is.null(attr(log_Lik, "mu_y"))) attr(log_Lik, "mu_y") else mu_fun(eta_y)
     score.betas <- if (user_defined) {
@@ -235,7 +240,30 @@ score_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi, 
         - sc
     }
     ###
-    score.D <- if (diag_D) {
+    score.D <- if (fixed) {
+        # Differentiate the finite rule itself. The adaptive prior-density
+        # score would omit the movement of fixed nodes with D.
+        group_objective <- function (par) {
+            covariance <- if (diag_D) diag(x = exp(x = par), nrow = nRE) else chol_transf(x = par)
+            updated <- fixed_predictors(nodes = GH$fixed_nodes, D = covariance, Z = Z, Z_zi = Z_zi)
+            linear <- eta_y - Ztb + updated$Ztb
+            zero <- if (is.null(x = Z_zi)) eta_zi else eta_zi - Z_zitb + updated$Z_zitb
+            ll <- log_dens(y, linear, mu_fun, phis, zero)
+            values <- rowsum(x = ll, group = id, reorder = FALSE)
+            result <- -log_integral(values = values, w = wGH, trial = FALSE)
+            if (is.null(x = weights)) result else weights * result
+        }
+        par <- thetas$D
+        scores <- matrix(data = 0, nrow = n, ncol = length(x = par))
+        for (j in seq_along(along.with = par)) {
+            step <- 1e-5 * max(1, abs(x = par[j]))
+            delta <- numeric(length = length(x = par))
+            delta[j] <- step
+            scores[, j] <- (group_objective(par = par + delta) -
+                             group_objective(par = par - delta)) / (2 * step)
+        }
+        if (i_contributions) scores else colSums(x = scores)
+    } else if (diag_D) {
         D <- diag(D)
         svD <- 1/D
         svD2 <- svD^2
@@ -286,6 +314,13 @@ score_mixed <- function (thetas, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi, 
         }
     }
     ###
+    if (fixed && i_contributions && !is.null(x = weights)) {
+        # The fixed covariance score already includes group weights.
+        # Apply the same weights to the observation scores for the sandwich.
+        score.betas <- score.betas * weights[id]
+        if (!is.null(x = score.phis)) score.phis <- score.phis * weights[id]
+        if (!is.null(x = score.gammas)) score.gammas <- score.gammas * weights[id]
+    }
     if (i_contributions)
         list(score.betas = score.betas, score.D = score.D, score.phis = score.phis, 
              score.gammas = score.gammas)
