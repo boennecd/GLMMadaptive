@@ -366,7 +366,7 @@ optFun <- function (start, objective, gradient, parscale, control, cluster, ...)
               control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
                              reltol = control$tol3, parscale = parscale), ...)
     } else if (control$optimizer == "optimParallel") {
-        optimParallel::optimParallel(par = start, fn = objective, gr = gradient,
+        optimParallel::optimParallel(par = as.numeric(x = start), fn = objective, gr = gradient,
             parallel = list(cl = cluster, forward = FALSE, loginfo = FALSE),
             control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
                            factr = control$tol3 / .Machine$double.eps, parscale = parscale), ...)
