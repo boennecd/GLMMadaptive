@@ -259,8 +259,14 @@ print.summary.MixMod <- function (x, digits = max(4, getOption("digits") - 4), .
         print(phis_table)
     }
     cat("\nIntegration:")
-    cat("\nmethod: adaptive Gauss-Hermite quadrature rule")
-    cat("\nquadrature points:", x$control$nAGQ)
+    sparse <- identical(x = x$control$quadrature, y = "GK")
+    fixed <- identical(x = x$control$adaptive, y = FALSE)
+    cat("\nmethod:", if (fixed) "non-adaptive" else "adaptive",
+        if (sparse) "Genz-Keister sparse grid" else "Gauss-Hermite quadrature rule")
+    if (sparse)
+        cat("\nsparse grid level:", x$control$GK_level)
+    else
+        cat("\nquadrature points:", x$control$nAGQ)
     cat("\n\nOptimization:")
     methd <- if (x$control$iter_EM == 0) "quasi-Newton" 
     else if (isTRUE(attr(x$converged, "during_EM"))) "EM" 
@@ -877,7 +883,8 @@ create_lists <- function (object, newdata) {
         ((family$family == "binomial" && family$link == "logit") ||
              (family$family == "poisson" && family$link == "log"))
     known_families <- c("binomial", "poisson")
-    user_defined <- !family$family %in% known_families
+    user_defined <- !family$family %in% known_families ||
+        !is.null(x = family$log_dens) || !is.null(x = family$score_eta_fun)
     numer_deriv <- if (object$control$numeric_deriv == "fd") fd else cd
     numer_deriv_vec <- if (object$control$numeric_deriv == "fd") fd_vec else cd_vec
     nRE <- if (!is.null(Z_zi)) ncol(Z) + ncol(Z_zi) else ncol(Z)

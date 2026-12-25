@@ -151,11 +151,14 @@ mixed_model <- function (fixed, random, data, family, weights = NULL,
                 optimizer = "optim", optim_method = "BFGS", parscale_betas = 0.1, 
                 parscale_D = 0.01, parscale_phis = 0.01, parscale_gammas = 0.01, 
                 tol1 = 1e-04, tol2 = 1e-05, tol3 = 1e-08, numeric_deriv = "fd", 
+                adaptive = TRUE, quadrature = "GH", GK_level = 10L,
                 nAGQ = if (nRE < 3) 11 else 7, update_GH_every = 10, max_coef_value = 12, 
                 max_phis_value = exp(10), verbose = FALSE)
     control <- c(control, list(...))
     namC <- names(con)
     con[(namc <- names(control))] <- control
+    if (identical(x = con$adaptive, y = FALSE) && !"iter_EM" %in% namc)
+        con$iter_EM <- 0L
     if (length(noNms <- namc[!namc %in% namC]) > 0)
         warning("unknown names in control: ", paste(noNms, collapse = ", "))
     ###########################

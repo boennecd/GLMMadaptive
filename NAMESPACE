@@ -58,3 +58,6 @@ S3method(cooks.distance, MixMod)
 
 
 
+
+useDynLib(GLMMadaptive, .registration = TRUE)
+importFrom(Rcpp, evalCpp)

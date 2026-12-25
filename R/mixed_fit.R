@@ -1,5 +1,12 @@
 mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family, 
                        initial_values, Funs, control, penalized, weights) {
+    if (canonical_family(family = family) && !is.unsorted(x = id) &&
+        is.null(x = initial_values$phis) && ncol(x = X) > 0L) {
+        validate_quadrature(control = control)
+        return(canonical_fit(y = y, X = X, Z = Z, id = id, offset = offset,
+                             family = family, initial = initial_values, control = control,
+                             penalty = penalized, weights = weights))
+    }
     # Create lists of y, X, and Z per id
     y <- unattr(y); X <- unattr(X); Z <- unattr(Z); offset <- unattr(offset)
     X_zi <- unattr(X_zi); Z_zi <- unattr(Z_zi); offset_zi <- unattr(offset_zi)
@@ -35,7 +42,8 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
         ((family$family == "binomial" && family$link == "logit") ||
              (family$family == "poisson" && family$link == "log"))
     known_families <- c("binomial", "poisson")
-    user_defined <- !family$family %in% known_families
+    user_defined <- !family$family %in% known_families ||
+        !is.null(x = family$log_dens) || !is.null(x = family$score_eta_fun)
     numer_deriv <- if (control$numeric_deriv == "fd") fd else cd
     numer_deriv_vec <- if (control$numeric_deriv == "fd") fd_vec else cd_vec
     # dimensions
@@ -45,8 +53,8 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
     ncx_zi <- ncol(X_zi)
     ncz_zi <- ncol(Z_zi)
     nRE <- if (!is.null(Z_zi)) ncz + ncz_zi else ncz
-    nAGQ <- control$nAGQ
-    nAGQ_cartesian <- nAGQ^nRE
+    grid <- quadrature_grid(control = control, q = nRE)
+    n_points <- length(x = grid$weights)
     ind_Z <- seq_len(ncol(Z))
     # initial values
     betas <- unname(initial_values[["betas"]])
@@ -61,6 +69,30 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
     nparams <- length(betas) + length(if (diag_D) diag(D) else D[lower.tri(D, TRUE)]) + 
         length(phis) + length(gammas)
     post_modes <- matrix(0.0, n, nRE)
+    # Reuse the standard rule. Only adaptive fits need posterior modes
+    # during optimization. All fits report them at the final estimates.
+    get_grid <- function (stage) {
+        if (!grid$adaptive && stage == "optimize")
+            return(list(fixed_nodes = grid$nodes, wGH = grid$weights,
+                        log_dets = 0, post_modes = post_modes))
+        post <- NULL
+        if (grid$adaptive || stage == "final") {
+            post <- find_modes(b = post_modes, y_lis = y_lis, N_lis = N_lis,
+                               X_lis = X_lis, Z_lis = Z_lis, offset_lis = offset_lis,
+                               X_zi_lis = X_zi_lis, Z_zi_lis = Z_zi_lis,
+                               offset_zi_lis = offset_zi_lis, betas = betas, invD = solve(a = D),
+                               phis = phis, gammas = gammas, canonical = canonical,
+                               user_defined = user_defined, Zty_lis = Zty_lis,
+                               log_dens = log_dens, mu_fun = mu_fun, var_fun = var_fun,
+                               mu.eta_fun = mu.eta_fun, score_eta_fun = score_eta_fun,
+                               score_phis_fun = score_phis_fun, score_eta_zi_fun = score_eta_zi_fun)
+        }
+        if (!grid$adaptive && stage == "final")
+            return(list(fixed_nodes = grid$nodes, wGH = grid$weights, log_dets = 0,
+                        post_modes = post$post_modes,
+                        post_vars = lapply(X = post$post_hessians, FUN = solve)))
+        GHfun(grid = grid, post = post, D = D, Z_lis = Z_lis, Z_zi_lis = Z_zi_lis)
+    }
     # penalized components
     pen_mu <- if (penalized$penalized) rep(penalized$pen_mu, length.out = ncx)
     pen_invSigma <- if (penalized$penalized) 
@@ -86,35 +118,25 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
                              "adjust the 'max_phis_value' control argument.")
     if (iter_EM > 0) {
         Params <- matrix(0.0, iter_EM, nparams)
-        GH <- GHfun(post_modes, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_zi_lis, 
-                    offset_zi_lis, betas, solve(D), phis, gammas,
-                    nAGQ, nRE, canonical, user_defined, Zty_lis, log_dens, mu_fun, var_fun,
-                    mu.eta_fun, score_eta_fun, score_phis_fun, score_eta_zi_fun)
+        GH <- get_grid(stage = "EM")
         b <- GH$b
         b2 <- GH$b2
         Ztb <- GH$Ztb
         Z_zitb <- GH$Z_zitb
         wGH <- GH$wGH
-        log_wGH <- rep(log(wGH), each = n)
         log_dets <- GH$log_dets
-        post_modes <- GH$post_modes
+        if (grid$adaptive) post_modes <- GH$post_modes
         lgLik <- numeric(iter_EM)
         for (it in seq_len(iter_EM)) {
-            if (it %in% update_GH) {
-                # calculate adaptive GH points and weights
-                GH <- GHfun(post_modes, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, 
-                            Z_zi_lis, offset_zi_lis, betas, solve(D), phis, gammas,
-                            nAGQ, nRE, canonical, user_defined, Zty_lis, log_dens, mu_fun, 
-                            var_fun, mu.eta_fun, score_eta_fun, score_phis_fun, 
-                            score_eta_zi_fun)
+            if (it %in% update_GH || (!grid$adaptive && it > 1L)) {
+                GH <- get_grid(stage = "EM")
                 b <- GH$b
                 b2 <- GH$b2
                 Ztb <- GH$Ztb
                 Z_zitb <- GH$Z_zitb
                 wGH <- GH$wGH
-                log_wGH <- rep(log(wGH), each = n)
                 log_dets <- GH$log_dets
-                post_modes <- GH$post_modes
+                if (grid$adaptive) post_modes <- GH$post_modes
             }
             # save parameters
             Params[it, ] <- c(betas, if (diag_D) diag(D) else D[lower.tri(D, TRUE)], phis,
@@ -131,7 +153,9 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
                 eta_zi <- eta_zi + offset_zi
             log_p_yb <- unname(rowsum(log_dens(y, eta_y, mu_fun, phis, eta_zi), 
                                       id, reorder = FALSE))
-            log_p_b <- matrix(dmvnorm(b, rep(0, nRE), D, TRUE), n, nAGQ^nRE, byrow = TRUE)
+            log_p_b <- if (grid$adaptive) {
+                matrix(dmvnorm(b, rep(0, nRE), D, TRUE), n, n_points, byrow = TRUE)
+            } else 0
             #p_yb <- exp(log_p_yb + log_p_b)
             #if (any(zero_ind <- p_yb == 0.0 | is.na(p_yb))) {
             #    p_yb[zero_ind] <- 1e-300
@@ -139,17 +163,13 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
             #p_y <- c(p_yb %*% wGH)
             #p_by <- p_yb / p_y
             log_p_yb_b <- log_p_yb + log_p_b
-            log_p_y <- rowLogSumExps(log_p_yb_b + log_wGH)
+            log_p_y <- log_integral(values = log_p_yb_b, w = wGH, trial = FALSE)
             p_by <- exp(log_p_yb_b - log_p_y)
             t_p_by <- t(p_by)
-            post_b <- apply(b, 2, function (b_k)
-                colSums(t_p_by * matrix(b_k, nAGQ_cartesian, n) * wGH))
             post_b2 <- apply(b2, 2, function (b_k)
-                colSums(t_p_by * matrix(b_k, nAGQ_cartesian, n) * wGH))
-            if (!is.null(weights)) {
-                post_b <- weights * post_b
-                post_b2 <- weights * post_b2
-            }
+                colSums(t_p_by * matrix(b_k, n_points, n) * wGH))
+            if (!is.null(x = weights))
+                post_b2 <- (weights / mean(x = weights)) * post_b2
             # calculate log-likelihood
             log_p_y <- if (is.null(weights)) log_p_y + log_dets else weights * (log_p_y + log_dets)
             lgLik[it] <- sum(log_p_y[is.finite(log_p_y)], na.rm = TRUE)
@@ -158,7 +178,7 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
                                               df = pen_df)
             }
             # check convergence
-            if (it > 4 && lgLik[it] > lgLik[it - 1]) {
+            if (grid$adaptive && it > 4 && lgLik[it] > lgLik[it - 1]) {
                 thets1 <- Params[it - 1, ]
                 thets2 <- Params[it, ]
                 check1 <- max(abs(thets2 - thets1) / (abs(thets1) + tol1)) < tol2
@@ -256,20 +276,15 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
         ns[names(lng)] <- lng
         parscale <- rep(c(control$parscale_betas, control$parscale_D,
                           control$parscale_phis, control$parscale_gammas), ns)
-       if (control$optimizer == "optimParallel") {
-            cl <- parallel::makeCluster(2)
-            parallel::setDefaultCluster(cl = cl)
-            parallel::clusterExport(cl = cl, envir = environment(), 
-                                    varlist = list("chol_transf", "deriv_D", "jacobian2",
-                                                   "dmvt", "dmvnorm"))
+        cl <- NULL
+        if (control$optimizer == "optimParallel") {
+            cl <- parallel::makeCluster(spec = 2L)
+            on.exit(expr = parallel::stopCluster(cl = cl), add = TRUE)
         }
         for (it in seq_len(control$iter_qN_outer)) {
-            GH <- GHfun(post_modes, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, 
-                        Z_zi_lis, offset_zi_lis, betas, solve(D), phis, gammas, nAGQ, nRE, 
-                        canonical, user_defined, Zty_lis, log_dens, mu_fun, var_fun, 
-                        mu.eta_fun, score_eta_fun, score_phis_fun, score_eta_zi_fun)
+            GH <- get_grid(stage = "optimize")
             opt <- optFun(tht, logLik_mixed, score_mixed, parscale = parscale,
-                          control = control, id = id, y = y, N = N, X = X, Z = Z, 
+                          control = control, cluster = cl, id = id, y = y, N = N, X = X, Z = Z,
                           offset = offset, X_zi = X_zi, Z_zi = Z_zi, offset_zi = offset_zi, 
                           GH = GH, canonical = canonical, user_defined = user_defined, 
                           Xty = Xty, Xty_weights = Xty_weights, log_dens = log_dens, 
@@ -284,7 +299,7 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
             phis <- new_pars$phis
             gammas <- new_pars$gammas
             D <- if (diag_D) diag(exp(new_pars$D), length(new_pars$D)) else chol_transf(new_pars$D)
-            post_modes <- GH$post_modes
+            if (grid$adaptive) post_modes <- GH$post_modes
             if (any(abs(betas[-1L]) > control$max_coef_value) || 
                 (!is.null(gammas) && any(abs(gammas) > control$max_coef_value))) {
                 stop(err_mgs)
@@ -300,9 +315,6 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
             control$iter_qN <- control$iter_qN + control$iter_qN_incr
             if (control$verbose) cat("\n")
         }
-        if (control$optimizer == "optimParallel") {
-            parallel::stopCluster(cl)
-        }
     }
     list_thetas <- list(betas = betas, D = if (diag_D) log(diag(D)) else chol_transf(D))
     if (!is.null(phis)) {
@@ -312,10 +324,7 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
         list_thetas <- c(list_thetas, list(gammas = gammas))
     }
     tht <- unlist(as.relistable(list_thetas))
-    GH <- GHfun(post_modes, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_zi_lis, 
-                offset_zi_lis, betas, solve(D), phis, gammas,
-                nAGQ, nRE, canonical, user_defined, Zty_lis, log_dens, mu_fun, var_fun,
-                mu.eta_fun, score_eta_fun, score_phis_fun, score_eta_zi_fun)
+    GH <- get_grid(stage = "final")
     logLik <- - logLik_mixed(tht, id, y, N, X, Z, offset, X_zi, Z_zi, offset_zi, GH, 
                              canonical, user_defined, Xty, Xty_weights, log_dens, mu_fun, 
                              var_fun, mu.eta_fun, score_eta_fun, score_eta_zi_fun, 
@@ -340,7 +349,6 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
                                             mu.eta_fun, score_eta_fun, score_eta_zi_fun, score_phis_fun, 
                                             list_thetas, diag_D, penalized, pen_mu, pen_invSigma, pen_df,
                                             i_contributions = TRUE, weights = weights)
-    #names(GH$post_vars) <- rownames(GH$post_modes)
     list(coefficients = betas, phis = if (has_phis) phis, D = D, gammas = gammas,
          post_modes = GH$post_modes, post_vars = GH$post_vars,
          logLik = logLik, logLik_contributions = logLik_contributions,
@@ -348,16 +356,20 @@ mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family,
          converged = converged)
 }
 
-optFun <- function (start, objective, gradient, parscale, control, ...) {
+optFun <- function (start, objective, gradient, parscale, control, cluster, ...) {
+    # An invalid starting grid cannot be rescued by line search. Check
+    # individual group integrals before allowing non-finite trial values.
+    if (control$quadrature == "GK")
+        objective(thetas = start, ..., i_contributions = TRUE)
     if (control$optimizer == "optim") {
         optim(start, objective, gradient, method = control$optim_method,
               control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
                              reltol = control$tol3, parscale = parscale), ...)
     } else if (control$optimizer == "optimParallel") {
-        optimParallel::optimParallel(start, objective, gradient, method = control$optim_method,
-                                     control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
-                                                    reltol = control$tol3, parscale = parscale), ...)
-        
+        optimParallel::optimParallel(par = as.numeric(x = start), fn = objective, gr = gradient,
+            parallel = list(cl = cluster, forward = FALSE, loginfo = FALSE),
+            control = list(maxit = control$iter_qN, trace = 10 * control$verbose,
+                           factr = control$tol3 / .Machine$double.eps, parscale = parscale), ...)
     } else {
         nlminb(start, objective, gradient, scale = 1 / parscale, 
                control = list(iter.max = control$iter_qN, trace = 10 * control$verbose,

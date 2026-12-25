@@ -6,8 +6,8 @@ Generalized Linear Mixed Effects Models
 }
 
 \description{
-Fits generalized linear mixed effects models under maximum likelihood using adaptive 
-Gaussian quadrature.
+Fits generalized linear mixed effects models under maximum likelihood using fixed
+or adaptive Gaussian quadrature.
 }
 
 \usage{
@@ -65,7 +65,8 @@ mixed_model(fixed, random, data, family, weights = NULL,
     }
 \item{control}{a list with the following components:
     \describe{
-        \item{iter_EM}{numeric scalar denoting the number of EM iterations; default is 30.}
+        \item{iter_EM}{number of EM iterations. The default is 30 for adaptive
+            quadrature and 0 for fixed quadrature.}
         \item{iter_qN_outer}{numeric scalar denoting the number of outer iterations during 
             the quasi-Newton phase; default is 15. In each outer iteration the locations 
             of the quadrature points are updated.}
@@ -92,13 +93,21 @@ mixed_model(fixed, random, data, family, weights = NULL,
             successive parameter values; \code{tol3} is similar to \code{reltop} of 
             \code{\link{optim}}; default values are \code{1e-03}, \code{1e-04}, and 
             \code{1e-08}, respectively.}
-        \item{numeric_deriv}{character string denoting the type of numerical derivatives
-            to be used. Options are \code{"fd"} for forward differences, and \code{cd}
+        \item{numeric_deriv}{method for numerical derivatives in the R implementation.
+            The native canonical fits use analytic derivatives. The options
+            are \code{"fd"} for forward differences, and \code{cd}
             for central difference; default is \code{"fd"}.}
-        \item{nAGQ}{numeric scalar denoting the number of quadrature points; default is 
-            11 when the number of random effects is one or two, and 7 otherwise.}
-        \item{update_GH_every}{numeric scalar denoting every how many iterations to 
-            update the quadrature points during the EM-phase; default is 10.}
+        \item{adaptive}{logical. The default, \code{TRUE}, adapts the grid to each
+            group. Set this to \code{FALSE} to use the same grid for all groups.}
+        \item{quadrature}{\code{"GH"} for Gauss-Hermite quadrature (default)
+            or \code{"GK"} for a Genz-Keister sparse grid.}
+        \item{nAGQ}{positive integer that sets the number of Gauss-Hermite
+            points per random effect. The default is 11 for one or two random
+            effects and 7 otherwise. Only applies to \code{"GH"}.}
+        \item{GK_level}{integer from 1 to 16 that sets the Genz-Keister grid
+            level. The default is 10. Only applies to \code{"GK"}.}
+        \item{update_GH_every}{number of EM iterations between updates of the
+            adaptive grid. The default is 10.}
         \item{max_coef_value}{numeric scalar denoting the maximum allowable value for the
             fixed effects coefficients during the optimization; default is 10.}
         \item{max_phis_value}{numeric scalar denoting the maximum allowable value for the
@@ -116,18 +125,32 @@ mixed_model(fixed, random, data, family, weights = NULL,
 integrals over the random effects in the definition of the marginal log-likelihood cannot
 be solved analytically and need to be approximated. The function works under the 
 assumption of normally distributed random effects with mean zero and variance-covariance
-matrix \eqn{D}. These integrals are approximated numerically using an adaptive 
-Gauss-Hermite quadrature rule. Using the control argument \code{nAGQ}, the user can 
-specify the number of quadrature points used in the approximation.
+matrix \eqn{D}. The function uses \pkg{quadLik} to construct a quadrature rule.
+For \eqn{q} random effects, the Gauss-Hermite grid has \eqn{\mathrm{nAGQ}^q}
+points. The number of Genz-Keister points depends on the level and \eqn{q}.
+Adjacent levels can give the same grid. Sparse grids can have negative weights.
+If a group integral is non-positive, try a different level or use \code{"GH"}.
+
+Adaptive quadrature centers the grid at each group's posterior mode and
+uses the local curvature to scale the grid. Fixed quadrature centers the
+grid at zero and uses the current covariance matrix \eqn{D} to scale it.
+A fixed rule needs more than one point to estimate the variance.
+Both methods return posterior modes and variances for the fitted model.
 
 \bold{User-defined family:} The user can define its own family object; for an example, 
 see the help page of \code{\link{negative.binomial}}.
 
-\bold{Optimization:} A hybrid approach is used, starting with \code{iter_EM} iterations
-and unless convergence was achieved it continuous with a direct optimization of the 
-log-likelihood using function \code{\link{optim}} and the algorithm specified by 
-\code{optim_method}. For stability and speed, the derivative of the log-likelihood with 
-respect to the parameters are internally programmed.
+\bold{Optimization:} The function uses up to \code{iter_EM} EM iterations
+before direct optimization of the log likelihood. With fixed quadrature,
+EM provides starting values only.
+
+For standard binomial models with a logit link and Poisson models with a log
+link, C++ code integrates each group's likelihood and analytic derivatives
+together. It uses Newton iterations for the posterior modes. The adaptive
+transform stays fixed within each outer optimization step. Fixed rules
+differentiate the node locations with respect to the covariance parameters.
+Other families and user-defined densities use the R implementation, which
+uses central differences for the covariance score with fixed quadrature.
 }
 
 \value{
