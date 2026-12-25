@@ -1,5 +1,12 @@
 mixed_fit <- function (y, X, Z, X_zi, Z_zi, id, offset, offset_zi, family, 
                        initial_values, Funs, control, penalized, weights) {
+    if (canonical_family(family = family) && !is.unsorted(x = id) &&
+        is.null(x = initial_values$phis) && ncol(x = X) > 0L) {
+        validate_quadrature(control = control)
+        return(canonical_fit(y = y, X = X, Z = Z, id = id, offset = offset,
+                             family = family, initial = initial_values, control = control,
+                             penalty = penalized, weights = weights))
+    }
     # Create lists of y, X, and Z per id
     y <- unattr(y); X <- unattr(X); Z <- unattr(Z); offset <- unattr(offset)
     X_zi <- unattr(X_zi); Z_zi <- unattr(Z_zi); offset_zi <- unattr(offset_zi)

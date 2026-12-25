@@ -26,17 +26,18 @@ test_that(desc = "adaptive quadrature reproduces a Poisson random-slope fit", co
     dat <- data.frame(id = factor(x = id), x = x,
                       y = rpois(n = 480, lambda = exp(x = eta)))
     fit <- mixed_model(fixed = y ~ x, random = ~ x | id, data = dat,
-                       family = poisson())
+                       family = poisson(), tol3 = 1e-12)
     expect_error(object = update(object = fit, quadrature = "GK", adaptive = FALSE,
                                  GK_level = 10), regexp = "Non-positive Genz-Keister")
     # GLMMadaptive 0.9-9 (90d40ba), before replacing gauher().
-    # Allow for differences in optimizer stopping points across platforms.
+    # Use the same tight stopping tolerance for both fits. With the default
+    # tolerance the EM finite differences in 0.9-9 change the stopping point.
     expect_true(object = isTRUE(x = fit$converged))
     expect_equal(object = as.numeric(x = logLik(object = fit)),
-                 expected = -840.0543314, tolerance = 1e-8)
+                 expected = -840.05424074, tolerance = 1e-8)
     expect_equal(object = as.numeric(x = fixef(object = fit)),
-                 expected = c(0.32099835, 0.67026225), tolerance = 1e-5)
-    expect_equal(object = fit$D[1, 2], expected = 0.06055898, tolerance = 1e-5)
+                 expected = c(0.32072034, 0.67072636), tolerance = 1e-5)
+    expect_equal(object = fit$D[1, 2], expected = 0.05939728, tolerance = 1e-5)
 })
 
 test_that(desc = "sparse grids retain signed weights and integrate mixed moments", code = {

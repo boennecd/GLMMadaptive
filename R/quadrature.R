@@ -1,24 +1,35 @@
-quadrature_grid <- function (control, q) {
+validate_quadrature <- function (control) {
     if (!is.logical(x = control$adaptive) || length(x = control$adaptive) != 1L ||
         is.na(x = control$adaptive))
         stop("'adaptive' must be TRUE or FALSE.")
     if (identical(x = control$quadrature, y = "GH")) {
-        grid <- GH_grid(order = control$nAGQ, q = q, adaptive = control$adaptive)
+        validate_order(order = control$nAGQ)
+        order <- control$nAGQ
     } else if (identical(x = control$quadrature, y = "GK")) {
         level <- control$GK_level
         if (!is.numeric(x = level) || length(x = level) != 1L || !level %in% 1:16)
             stop("'GK_level' must be an integer from 1 through 16.")
-        grid <- gk_grid(q = q, level = level)
+        order <- level
+    } else {
+        stop("'quadrature' must be 'GH' or 'GK'.")
+    }
+    if (!control$adaptive && order == 1L)
+        stop("A fixed one-point rule cannot estimate random-effects variances.")
+    invisible(x = NULL)
+}
+
+quadrature_grid <- function (control, q) {
+    validate_quadrature(control = control)
+    if (control$quadrature == "GH") {
+        grid <- GH_grid(order = control$nAGQ, q = q, adaptive = control$adaptive)
+    } else {
+        grid <- gk_grid(q = q, level = control$GK_level)
         if (control$adaptive) {
             log_density <- colSums(x = dnorm(x = grid$nodes, log = TRUE))
             grid$weights <- sign(x = grid$weights) *
                 exp(x = log(x = abs(x = grid$weights)) - log_density)
         }
-    } else {
-        stop("'quadrature' must be 'GH' or 'GK'.")
     }
-    if (!control$adaptive && length(x = grid$weights) == 1L)
-        stop("A fixed one-point rule cannot estimate random-effects variances.")
     grid$adaptive <- control$adaptive
     grid
 }

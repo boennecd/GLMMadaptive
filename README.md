@@ -10,6 +10,10 @@ Description
 variables for which the integral over the random effects in the definition of the marginal
 likelihood cannot be solved analytically. The package uses quadLik for quadrature.
 By default, `mixed_model()` uses adaptive Gauss-Hermite quadrature.
+For binomial models with a logit link and Poisson models with a log link,
+the C++ implementation integrates the group likelihood and its derivatives
+together. Other families and custom densities use the R implementation.
+
 Supply these arguments to `mixed_model()` or include them in its `control` list.
 
 | Rule | Adaptive | Non-adaptive |

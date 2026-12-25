@@ -93,8 +93,9 @@ mixed_model(fixed, random, data, family, weights = NULL,
             successive parameter values; \code{tol3} is similar to \code{reltop} of 
             \code{\link{optim}}; default values are \code{1e-03}, \code{1e-04}, and 
             \code{1e-08}, respectively.}
-        \item{numeric_deriv}{character string denoting the type of numerical derivatives
-            to be used. Options are \code{"fd"} for forward differences, and \code{cd}
+        \item{numeric_deriv}{method for numerical derivatives in the R implementation.
+            The native canonical fits use analytic derivatives. The options
+            are \code{"fd"} for forward differences, and \code{cd}
             for central difference; default is \code{"fd"}.}
         \item{adaptive}{logical. The default, \code{TRUE}, adapts the grid to each
             group. Set this to \code{FALSE} to use the same grid for all groups.}
@@ -141,8 +142,15 @@ see the help page of \code{\link{negative.binomial}}.
 
 \bold{Optimization:} The function uses up to \code{iter_EM} EM iterations
 before direct optimization of the log likelihood. With fixed quadrature,
-EM provides starting values only. Direct optimization uses central differences
-for the covariance parameters because the fixed grid depends on \eqn{D}.
+EM provides starting values only.
+
+For standard binomial models with a logit link and Poisson models with a log
+link, C++ code integrates each group's likelihood and analytic derivatives
+together. It uses Newton iterations for the posterior modes. The adaptive
+transform stays fixed within each outer optimization step. Fixed rules
+differentiate the node locations with respect to the covariance parameters.
+Other families and user-defined densities use the R implementation, which
+uses central differences for the covariance score with fixed quadrature.
 }
 
 \value{

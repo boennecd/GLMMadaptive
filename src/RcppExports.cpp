@@ -11,6 +11,34 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// canonical_integral
+Rcpp::List canonical_integral(arma::mat const& X, arma::mat const& Z, arma::vec const& y, arma::vec const& trials, arma::vec const& eta, Rcpp::IntegerVector sizes, arma::vec const& weights, arma::mat const& L, bool diagonal, bool logistic, bool adaptive, bool sparse, int order, arma::mat modes, arma::cube factors, bool refresh, bool em, bool final);
+RcppExport SEXP _GLMMadaptive_canonical_integral(SEXP XSEXP, SEXP ZSEXP, SEXP ySEXP, SEXP trialsSEXP, SEXP etaSEXP, SEXP sizesSEXP, SEXP weightsSEXP, SEXP LSEXP, SEXP diagonalSEXP, SEXP logisticSEXP, SEXP adaptiveSEXP, SEXP sparseSEXP, SEXP orderSEXP, SEXP modesSEXP, SEXP factorsSEXP, SEXP refreshSEXP, SEXP emSEXP, SEXP finalSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::mat const& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< arma::mat const& >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< arma::vec const& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< arma::vec const& >::type trials(trialsSEXP);
+    Rcpp::traits::input_parameter< arma::vec const& >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type sizes(sizesSEXP);
+    Rcpp::traits::input_parameter< arma::vec const& >::type weights(weightsSEXP);
+    Rcpp::traits::input_parameter< arma::mat const& >::type L(LSEXP);
+    Rcpp::traits::input_parameter< bool >::type diagonal(diagonalSEXP);
+    Rcpp::traits::input_parameter< bool >::type logistic(logisticSEXP);
+    Rcpp::traits::input_parameter< bool >::type adaptive(adaptiveSEXP);
+    Rcpp::traits::input_parameter< bool >::type sparse(sparseSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    Rcpp::traits::input_parameter< arma::mat >::type modes(modesSEXP);
+    Rcpp::traits::input_parameter< arma::cube >::type factors(factorsSEXP);
+    Rcpp::traits::input_parameter< bool >::type refresh(refreshSEXP);
+    Rcpp::traits::input_parameter< bool >::type em(emSEXP);
+    Rcpp::traits::input_parameter< bool >::type final(finalSEXP);
+    rcpp_result_gen = Rcpp::wrap(canonical_integral(X, Z, y, trials, eta, sizes, weights, L, diagonal, logistic, adaptive, sparse, order, modes, factors, refresh, em, final));
+    return rcpp_result_gen;
+END_RCPP
+}
 // gk_grid
 Rcpp::List gk_grid(int q, int level);
 RcppExport SEXP _GLMMadaptive_gk_grid(SEXP qSEXP, SEXP levelSEXP) {
@@ -25,6 +53,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_GLMMadaptive_canonical_integral", (DL_FUNC) &_GLMMadaptive_canonical_integral, 18},
     {"_GLMMadaptive_gk_grid", (DL_FUNC) &_GLMMadaptive_gk_grid, 2},
     {NULL, NULL, 0}
 };

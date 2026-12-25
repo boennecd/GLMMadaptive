@@ -102,10 +102,14 @@ find_modes <- function (b, y_lis, N_lis, X_lis, Z_lis, offset_lis, X_zi_lis, Z_z
     list(post_modes = post_modes, post_hessians = post_hessians)
 }
 
-GH_grid <- function (order, q, adaptive) {
+validate_order <- function (order) {
     if (length(x = order) != 1L || !is.numeric(x = order) ||
         !is.finite(x = order) || order < 1 || order != trunc(x = order))
         stop("'nAGQ' must be a positive integer.")
+}
+
+GH_grid <- function (order, q, adaptive) {
+    validate_order(order = order)
     rule <- quadLik::hermite_rule(order = order)
     # Keep the original descending order. The likelihood includes the random
     # effects density, so remove the standard normal density from each weight.
